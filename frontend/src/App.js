@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import UploadPage from './UploadPage';
 import ResultsPage from './ResultsPage';
+import DashboardPage from './DashboardPage';
 
 function App() {
   const [currentPage, setCurrentPage] = useState('home');
@@ -31,7 +32,7 @@ function App() {
 
       {/* Navigation */}
       <nav style={{ marginBottom: '24px', display: 'flex', gap: '10px' }}>
-        {['home', 'upload', 'login', 'register'].map((page) => (
+        {["home", "upload", "dashboard", "login", "register"].map((page) => (
           <button
             key={page}
             onClick={() => setCurrentPage(page)}
@@ -119,6 +120,9 @@ function App() {
         <UploadPage onResultsReady={handleResultsReady} />
       )}
 
+      {currentPage === 'dashboard' && (
+        <DashboardPage />
+      )}
       {currentPage === 'results' && (
         <ResultsPage results={results} onBack={handleBackToUpload} />
       )}

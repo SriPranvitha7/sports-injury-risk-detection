@@ -10,6 +10,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from auth import hash_password, verify_password, create_access_token
 
+from injury_predictor import calculate_risk_score, predict_injury_type
+from anomaly_detector import detect_movement_anomalies, detect_asymmetry
+
+from recommendation_engine import generate_recommendations
+from dashboard_data import generate_athlete_dashboard, generate_coach_dashboard
+
 app = FastAPI(title="Sports Injury Risk Detection API")
 
 # This allows your React frontend to talk to this backend
@@ -181,3 +187,131 @@ def get_results(video_id: str):
         raise HTTPException(status_code=404, detail="Results not found. Please analyze the video first.")
 
     return analysis_results_db[video_id]
+
+
+# Endpoint — Predict injury risk from angles
+@app.post("/api/predict-risk")
+async def predict_risk(angles: dict):
+    """
+    Receives joint angles and returns risk prediction
+    Frontend sends: {"knee_angle": 145, "hip_angle": 160, ...}
+    """
+    try:
+        risk_result = calculate_risk_score(angles)
+        injury_predictions = predict_injury_type(risk_result["violations"])
+        
+        return {
+            "status": "success",
+            "risk_analysis": risk_result,
+            "injury_predictions": injury_predictions
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Endpoint— Detect anomalies from frame history
+@app.post("/api/detect-anomalies")
+async def detect_anomalies(data: dict):
+    """
+    Receives list of angle readings across frames
+    Frontend sends: {"angle_history": [{...}, {...}, ...]}
+    """
+    try:
+        angle_history = data.get("angle_history", [])
+        anomaly_result = detect_movement_anomalies(angle_history)
+        
+        return {
+            "status": "success",
+            "anomaly_analysis": anomaly_result
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Temporary storage for risk history (replaces with PostgreSQL in Milestone 4)
+risk_history_db = {}
+
+@app.post("/api/recommendations")
+def get_recommendations(risk_result: dict):
+    """
+    Why this endpoint:
+    After risk is predicted, athlete needs to know what
+    exercises to do. This returns specific corrective exercises
+    based on which joints are at risk and how severe.
+    """
+    try:
+        recommendations = generate_recommendations(risk_result)
+        return {
+            "status": "success",
+            "recommendations": recommendations
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/dashboard/athlete/{username}")
+def get_athlete_dashboard(username: str):
+    """
+    Why this endpoint:
+    The athlete dashboard page in React calls this to get
+    all data it needs to display — risk history, trends,
+    alerts, recommendations all in one response.
+    """
+    profile = athlete_profiles_db.get(username)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Athlete profile not found")
+
+    history = risk_history_db.get(username, [])
+
+    # Sample recommendations if no analysis done yet
+    sample_recommendations = {
+        "overall_advice": "Complete a video analysis session to get personalized recommendations.",
+        "overall_risk_level": "Unknown",
+        "joint_recommendations": []
+    }
+
+    dashboard = generate_athlete_dashboard(
+        athlete_username=username,
+        risk_history=history,
+        athlete_profile=profile,
+        latest_recommendations=sample_recommendations
+    )
+
+    return {
+        "status": "success",
+        "dashboard": dashboard
+    }
+
+
+@app.get("/api/dashboard/coach")
+def get_coach_dashboard():
+    """
+    Why this endpoint:
+    Coaches need to see entire team risk overview at once.
+    This returns all athletes with their current risk levels
+    so coach can quickly identify who needs attention.
+    """
+    team_athletes = list(athlete_profiles_db.keys())
+
+    athlete_risk_data = []
+    for username in team_athletes:
+        history = risk_history_db.get(username, [])
+        if history:
+            latest = history[-1]
+            athlete_risk_data.append({
+                "username": username,
+                "risk_level": latest.get("risk_level", "LOW"),
+                "risk_score": latest.get("overall_risk_score", 0)
+            })
+        else:
+            athlete_risk_data.append({
+                "username": username,
+                "risk_level": "No data",
+                "risk_score": 0
+            })
+
+    coach_data = generate_coach_dashboard(team_athletes, athlete_risk_data)
+
+    return {
+        "status": "success",
+        "coach_dashboard": coach_data
+    }
